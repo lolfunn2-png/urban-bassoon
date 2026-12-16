@@ -4,8 +4,9 @@ import {
 import { parseCarDatabase, buildCarIndex, identifyCar, type Donor } from '../model/cars.js';
 import { checkSave, verifyChecksums, recalculateChecksums, getMoney, setMoney, getName, setName } from '../model/save-file.js';
 import { CURRENT_STAGE_OFF, dataView, PERF_OFF, PROFILE_SIZE, UNIQUE_PERF_OFF, slotCount } from '../model/layout.js';
-import { GARAGE_MAGIC, buildGarage, findBackupProfiles, mergeGarage, type BackupProfile } from '../model/nfsu2-web.js';
+import { GARAGE_MAGIC, buildGarage, checkGarage, findBackupProfiles, mergeGarage, packGarageZip, type BackupProfile } from '../model/nfsu2-web.js';
 import { dosDateTime, isZip, readZip, writeZip, type ZipArchive } from '../model/zip.js';
+import { exportCar, importCar, copyDynoSetups } from '../model/car-transfer.js';
 import { getCarKey, getCarTypeHash, isCarBought, isSlotLocked, isSlotUsed, setSlotCar, setSlotLocked, slotState, swapSlots as swapCarSlots } from '../model/slots.js';
 import {
   getPerfFlag, getPerfPurchased, getUniquePerfValue, perfOffset, perfPurchaseOffset,
@@ -19,10 +20,10 @@ import { colorPalettes, isVisualColorSlot, parseVisualData, readVisual, VISUAL_S
 import {
   CURVE_POINTS, DynoModel, ECU_OFF, findCar, KW_TO_HP, MPH_TO_KMH, MAX_TUNE_BYTE, NEUTRAL_BYTE, NM_TO_LBFT, optimizeDynoSetup, parseGameData,
   readSlotDyno, setSetupTuning, SETUP_NAMES, SETUP_SIZE, TURBO_OFF,
-  type CurveKind, type CurvePoint, type DynoEvent, type DynoResult, type GameData, type Gearing, type ScalarRow, type TuningBand,
+  type CurveKind, type CurvePoint, type DynoEvent, type DynoResult, type GameData, type Gearing, type PerfCurve, type ScalarRow, type TuningBand,
 } from '../model/dyno.js';
 import type {
-  CategoryView, CurveChart, DynoCell, DynoRow, DynoTab, EditorScope, GearChart, PartView, SlotView, Status, TuningTab, UniquePartView, VisualRow,
+  CategoryView, CurveChart, DynoCell, DynoRow, DynoTab, EditorScope, GearChart, PartView, PowerGraph, SlotView, Status, TuningTab, UniquePartView, VisualRow,
 } from './editor-scope.js';
 
 const partsByIndex = new Map<number, PerfPart>(PERF_PARTS.map((p) => [p.index, p]));
@@ -64,6 +65,9 @@ export function EditorController($scope: EditorScope): void {
 
   $scope.loaded = false;
   $scope.fileName = '';
+  $scope.garageName = '';
+  /** GARAGE.DAT the user added next to a plain career save (null when none). */
+  let attachedGarage: Uint8Array | null = null;
   $scope.fileSize = 0;
   $scope.checks = null;
   $scope.backup = null;
@@ -76,6 +80,7 @@ export function EditorController($scope: EditorScope): void {
   $scope.career = { gameName: '', error: '', stage: null, report: null };
   $scope.swapTarget = {};
   $scope.replaceTarget = {};
+  $scope.carTransfer = { exportSlot: '', importSlot: '', copyFrom: '', copyTo: '', copyWhat: 'curves', copyEvent: 'all' };
   $scope.donors = [];
   const trafficChoices = TRAFFIC_CARS.map((car) => ({
     id: `traffic:${car.hash}`, name: `${car.name} (experimental)`,
@@ -93,7 +98,7 @@ export function EditorController($scope: EditorScope): void {
     dyno: {
       gameName: '', gameError: '', setup: 1, setupNames: SETUP_NAMES, strategy: '', optimizeGearing: false,
       carName: '', blocked: '', busy: false, rows: [], hasProposal: false,
-      curveTabs: [], curve: 'ecu', cheat: false, glitch: false, point: 0, chart: null, gear: 0, drive: null, scalars: [],
+      curveTabs: [], curve: 'ecu', cheat: false, glitch: false, powerUnit: 'kw', graph: null, loadShift: 0, point: 0, chart: null, gear: 0, drive: null, scalars: [],
     },
   };
 
@@ -376,6 +381,8 @@ export function EditorController($scope: EditorScope): void {
     view.hasProposal = false;
     view.curveTabs = [];
     view.chart = null;
+    view.graph = null;
+    view.loadShift = 0;
     view.drive = null;
     view.scalars = [];
     const built = dynoModel();
@@ -390,6 +397,8 @@ export function EditorController($scope: EditorScope): void {
     view.strategy = `${band.description} Target ${Math.round(band.minRpm).toLocaleString('en-US')}–${Math.round(band.maxRpm).toLocaleString('en-US')} rpm.`;
     view.hasProposal = !sameBytes(saved, bytes);
     view.rows = dynoRows(built.model.evaluate(saved), view.hasProposal ? built.model.evaluate(bytes) : null);
+    view.loadShift = Math.round(built.model.loadShiftNm(view.hasProposal ? bytes : saved) * 10) / 10;
+    view.graph = powerGraph(built.model.performanceCurve(saved), view.hasProposal ? built.model.performanceCurve(bytes) : null, view.powerUnit);
     const beforePower = built.model.usablePower(saved, band), afterPower = built.model.usablePower(bytes, band);
     const powerCell = (kw: number): DynoCell => ({
       metric: `${kw.toFixed(1)} kW`, imperial: `${(kw * KW_TO_HP).toFixed(1)} hp`, rpm: '',
@@ -427,6 +436,10 @@ export function EditorController($scope: EditorScope): void {
     $scope.tuning.open = false;
     $scope.swapTarget = {};
     $scope.replaceTarget = {};
+    $scope.carTransfer.exportSlot = '';
+    $scope.carTransfer.importSlot = '';
+    $scope.carTransfer.copyFrom = '';
+    $scope.carTransfer.copyTo = '';
   }
 
   function showLoaded(bytes: Uint8Array, prefix = 'Loaded.'): void {
@@ -505,6 +518,8 @@ export function EditorController($scope: EditorScope): void {
     reader.onload = () => {
       $scope.$apply(() => {
         const bytes = new Uint8Array(reader.result as ArrayBuffer);
+        attachedGarage = null;
+        $scope.garageName = '';
         $scope.fileName = file.name;
         $scope.fileSize = bytes.length;
         if (isZip(bytes)) {
@@ -534,7 +549,7 @@ export function EditorController($scope: EditorScope): void {
           return;
         }
         if (GARAGE_MAGIC.every((byte, i) => bytes[i] === byte)) {
-          rejectFile('This is an nfsu2-web GARAGE.DAT. Load the backup ZIP so it can be paired with its career profile.');
+          rejectFile('This is an nfsu2-web GARAGE.DAT (career slots 6-10 only). Load the backup ZIP so it can be paired with its career profile, or load the career save first and add this file with "GARAGE.DAT (optional)".');
           return;
         }
         const check = checkSave(bytes);
@@ -546,6 +561,34 @@ export function EditorController($scope: EditorScope): void {
         backup = null;
         $scope.backup = null;
         showLoaded(bytes);
+      });
+    };
+    reader.onerror = () => $scope.$apply(() => setStatus('error', 'Could not read the file.'));
+    reader.readAsArrayBuffer(file);
+  };
+
+  $scope.loadGarage = function (file: File | null): void {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      $scope.$apply(() => {
+        if (!data || backup) {
+          setStatus('error', backup ? 'This backup ZIP already pairs each profile with its GARAGE.DAT.' : 'Load the career save first, then add its GARAGE.DAT.');
+          return;
+        }
+        const garage = new Uint8Array(reader.result as ArrayBuffer);
+        const career = careerBytes(data).slice();
+        const check = checkGarage(garage, career);
+        if (check.state !== 'loaded') {
+          setStatus('error', check.state === 'stale'
+            ? 'This GARAGE.DAT belongs to another version of the career save. Add it right after loading the save, before any edit, and use the GARAGE.DAT from the same save folder.'
+            : check.note);
+          return;
+        }
+        attachedGarage = garage;
+        $scope.garageName = file.name;
+        resetEditor();
+        showLoaded(mergeGarage(career, garage), 'Loaded GARAGE.DAT: slots 6-10 are available.');
       });
     };
     reader.onerror = () => $scope.$apply(() => setStatus('error', 'Could not read the file.'));
@@ -700,6 +743,68 @@ export function EditorController($scope: EditorScope): void {
       applyResult(setSlotCar(data, slot, donor));
       $scope.replaceTarget[slot] = '';
       setStatus('success', `Slot ${slot + 1} is now ${donor.name}. Test in game before relying on it.`);
+    } catch (err) {
+      setStatus('error', errorMessage(err));
+    }
+  };
+
+  function slotChoice(raw: number | string): number | null {
+    return raw === '' || raw === undefined || raw === null ? null : Number(raw);
+  }
+
+  $scope.exportCarFile = function (): void {
+    if (!data) return;
+    const slot = slotChoice($scope.carTransfer.exportSlot);
+    if (slot === null) { setStatus('error', 'Choose a slot to export.'); return; }
+    try {
+      const bytes = exportCar(data, slot);
+      const car = $scope.slots[slot]?.car?.name ?? 'car';
+      const name = `${car.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'car'}_slot${slot + 1}.n2car`;
+      const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+      setStatus('success', `Exported slot ${slot + 1} as ${name}.`);
+    } catch (err) {
+      setStatus('error', errorMessage(err));
+    }
+  };
+
+  $scope.importCarFile = function (file: File | null): void {
+    if (!file || !data) return;
+    const slot = slotChoice($scope.carTransfer.importSlot);
+    if (slot === null) { setStatus('error', 'Choose the target slot first, then pick the car file.'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      $scope.$apply(() => {
+        if (!data) return;
+        try {
+          if (!confirm(`Import ${file.name} into car slot ${slot + 1}? The car currently in that slot is replaced.`)) return;
+          $scope.tuning.open = false;
+          applyResult(importCar(data, slot, new Uint8Array(reader.result as ArrayBuffer)));
+          setStatus('success', `Imported ${file.name} into slot ${slot + 1}. Test in game before relying on it.`);
+        } catch (err) {
+          setStatus('error', errorMessage(err));
+        }
+      });
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
+  $scope.copyDyno = function (): void {
+    if (!data) return;
+    const from = slotChoice($scope.carTransfer.copyFrom), to = slotChoice($scope.carTransfer.copyTo);
+    if (from === null || to === null) { setStatus('error', 'Choose the source and target slots.'); return; }
+    const { copyWhat, copyEvent } = $scope.carTransfer;
+    try {
+      const event = copyEvent === 'all' ? 'all' : Number(copyEvent);
+      $scope.tuning.open = false;
+      applyResult(copyDynoSetups(data, from, to, copyWhat, event));
+      setStatus('success', `Copied ${copyWhat === 'all' ? 'all dyno settings' : 'ECU/turbo curves'} from slot ${from + 1} to slot ${to + 1}. Download to save.`);
     } catch (err) {
       setStatus('error', errorMessage(err));
     }
@@ -864,6 +969,11 @@ export function EditorController($scope: EditorScope): void {
     rebuildDyno();
   };
 
+  $scope.setPowerUnit = function (unit: 'kw' | 'hp' | 'cv'): void {
+    $scope.tuning.dyno.powerUnit = unit;
+    rebuildDyno();
+  };
+
   $scope.selectCurve = function (kind: DynoTab): void {
     $scope.tuning.dyno.curve = kind;
     rebuildDyno();
@@ -984,10 +1094,16 @@ export function EditorController($scope: EditorScope): void {
       out = writeZip({ entries, comment: backup.zip.comment });
       if (!/\.zip$/i.test(name)) name += '.zip';
       message = 'Downloaded nfsu2-web backup ZIP with recalculated save checksums and GARAGE.DAT fingerprints.';
+    } else if (attachedGarage) {
+      const career = recalculateChecksums(careerBytes(data));
+      out = packGarageZip($scope.fileName || 'career', career, buildGarage(attachedGarage, data, career));
+      name = `${($scope.fileName || 'career').replace(/\.zip$/i, '')}.zip`;
+      message = 'Downloaded a ZIP with the career save and its GARAGE.DAT (matching fingerprint); copy both files back into the save folder.';
     } else {
       out = recalculateChecksums(data);
     }
-    const url = URL.createObjectURL(new Blob([out as Uint8Array<ArrayBuffer>], { type: backup ? 'application/zip' : 'application/octet-stream' }));
+    const isZipOut = !!backup || !!attachedGarage;
+    const url = URL.createObjectURL(new Blob([out as Uint8Array<ArrayBuffer>], { type: isZipOut ? 'application/zip' : 'application/octet-stream' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = name;
@@ -1094,6 +1210,53 @@ export function gearChart(gearing: Gearing, selected: number): GearChart {
     };
   const ticks = Array.from({ length: GEAR_SCALE_KMH / 60 + 1 }, (_, i) => ({ at: pct(i * 60), label: String(i * 60) }));
   return { rows, ticks, selected: selectedView };
+}
+
+const POWER_UNITS = { kw: { factor: 1, label: 'kW' }, hp: { factor: KW_TO_HP, label: 'hp' }, cv: { factor: 1.35962162, label: 'cv' } };
+
+/** Round-number axis: `count` equal steps from zero that cover `max`. */
+function niceAxis(max: number, count: number): { step: number; top: number } {
+  const raw = Math.max(max, 1e-9) / count, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((v) => v >= raw - 1e-9)!;
+  return { step, top: step * count };
+}
+
+/**
+ * Dynamic graph: power and torque against rpm like the dyno screen's curves, with the edited draft dashed over the saved setup.
+ * @param saved Curves of the saved setup.
+ * @param draft Curves of the edited draft, or null.
+ * @param unit Power unit.
+ */
+export function powerGraph(saved: PerfCurve, draft: PerfCurve | null, unit: 'kw' | 'hp' | 'cv'): PowerGraph {
+  const { factor, label } = POWER_UNITS[unit];
+  const width = 360, height = 250, left = 40, right = 40, top = 16, bottom = 30, rows = 5;
+  const all = draft ? [saved, draft] : [saved];
+  const maxRpm = Math.max(...all.map((c) => c.rpm[c.rpm.length - 1]));
+  const xMax = Math.max(Math.ceil(maxRpm / 1000) * 1000, 1000);
+  const pAxis = niceAxis(Math.max(...all.map((c) => Math.max(...c.power))) * factor, rows);
+  const tAxis = niceAxis(Math.max(...all.map((c) => Math.max(...c.torque))), rows);
+  const x = (rpm: number): number => left + (rpm / xMax) * (width - left - right);
+  const yFor = (v: number, axisTop: number): number => bottom_y() - Math.max(0, v) / axisTop * (bottom_y() - top);
+  function bottom_y(): number { return height - bottom; }
+  const path = (c: PerfCurve, values: number[], scale: number, axisTop: number): string =>
+    c.rpm.map((r, i) => `${i ? 'L' : 'M'}${x(r).toFixed(1)} ${yFor(values[i] * scale, axisTop).toFixed(1)}`).join('');
+  const active = draft ?? saved;
+  const peakAt = (values: number[]): number => values.indexOf(Math.max(...values));
+  const pi = peakAt(active.power), ti = peakAt(active.torque);
+  const fmt = (v: number): string => String(Math.round(v * 10) / 10);
+  const xTicks: PowerGraph['xTicks'] = [];
+  for (let r = 0; r <= xMax; r += 1000) xTicks.push({ x: x(r), label: String(r / 1000) });
+  return {
+    width, height, left, right, top, bottom, unit: label,
+    xTicks,
+    powerTicks: Array.from({ length: rows + 1 }, (_, i) => ({ y: yFor(i * pAxis.step, pAxis.top), label: fmt(i * pAxis.step) })),
+    torqueTicks: Array.from({ length: rows + 1 }, (_, i) => ({ y: yFor(i * tAxis.step, tAxis.top), label: fmt(i * tAxis.step) })),
+    savedPower: path(saved, saved.power, factor, pAxis.top), savedTorque: path(saved, saved.torque, 1, tAxis.top),
+    draftPower: draft ? path(draft, draft.power, factor, pAxis.top) : '',
+    draftTorque: draft ? path(draft, draft.torque, 1, tAxis.top) : '',
+    powerDot: { x: x(active.rpm[pi]), y: yFor(active.power[pi] * factor, pAxis.top) },
+    torqueDot: { x: x(active.rpm[ti]), y: yFor(active.torque[ti], tAxis.top) },
+  };
 }
 
 /**
