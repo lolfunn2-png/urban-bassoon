@@ -4,7 +4,7 @@
  */
 import { checkSave } from './save-file.js';
 import { EXTENDED_SAVE_SIZE, EXTRA_SLOT_RECORD_BASE, PROFILE_SIZE, SLOT_COUNT, SLOT_STRIDE, dataView } from './layout.js';
-import type { ZipEntry } from './zip.js';
+import { dosDateTime, writeZip, type ZipEntry } from './zip.js';
 
 export const GARAGE_FILE = 'GARAGE.DAT';
 export const GARAGE_MAGIC = [0x4e, 0x32, 0x47, 0x41];
@@ -121,4 +121,20 @@ export function findBackupProfiles(entries: ZipEntry[]): BackupProfile[] {
     profiles.push({ name, folder, careerEntry, garageEntry, garageState: check.state, note: check.note });
   });
   return profiles;
+}
+
+/**
+ * Packs a career save and its GARAGE.DAT as `<name>/<name>` and `<name>/GARAGE.DAT`, the layout of an nfsu2-web save folder
+ * (so the editor can load the ZIP again as a backup).
+ * @param name Profile name, used as the folder and career file name.
+ * @param career Final career save bytes (checksums already recalculated).
+ * @param garage GARAGE.DAT bytes matching that career.
+ */
+export function packGarageZip(name: string, career: Uint8Array, garage: Uint8Array): Uint8Array {
+  const safe = name.replace(/[\\/:*?"<>|]+/g, '_').replace(/\.zip$/i, '') || 'profile';
+  const stamp = dosDateTime();
+  const entry = (file: string, data: Uint8Array): ZipEntry => ({
+    name: `${safe}/${file}`, data, ...stamp, utf8: true, versionMadeBy: 20, internalAttributes: 0, externalAttributes: 0,
+  });
+  return writeZip({ entries: [entry(safe, career), entry(GARAGE_FILE, garage)], comment: new Uint8Array(0) });
 }
