@@ -168,6 +168,16 @@ export interface DynoResult {
   peakPowerRpm: number;
 }
 
+/** Engine torque and power sampled over the rev range, the curves behind the dyno screen's peak numbers. */
+export interface PerfCurve {
+  /** Engine speed of each sample, rpm (every 50 rpm from idle up to just below the redline, like the peak search). */
+  rpm: number[];
+  /** Combined engine torque, N·m. */
+  torque: number[];
+  /** Power, kW. */
+  power: number[];
+}
+
 /** kW to mechanical hp, the factor the dyno screen uses (`0x79BEF0`). */
 export const KW_TO_HP = 1.34102209;
 /** N·m to lb-ft, the factor the dyno screen uses (`0x79BEFC`). */
@@ -418,6 +428,8 @@ function interp(table: ArrayLike<number>, x0: number, invDx: number, x: number):
 export class DynoModel {
   readonly base: Phys;
   private readonly tuneRecords = new Map<number, TuningRecord>();
+  /** Per-point shift (kN·m) of the last load's equal-load correction, 0 when the curves keep their total torque. */
+  private loadShift = 0;
   private defs = new Map<number, number>();
   private curveDefs = new Map<number, number[]>();
   private curvePeak = new Map<number, number>();
@@ -853,8 +865,10 @@ export class DynoModel {
       }
     }
     const s1 = sum();
+    this.loadShift = 0;
     if (!(Math.abs(s0 - s1) < 0.001)) {
       const d = (s0 - s1) / 9;
+      this.loadShift = d;
       for (let i = 0; i < 9; i++) s(p, 0x200 + 4 * i, g(p, 0x200 + 4 * i) + d);
     }
     this.addUniques(p);
@@ -869,6 +883,38 @@ export class DynoModel {
   evaluate(setup: ArrayLike<number>): DynoResult {
     const p = this.tuned(setup);
     return { ...dragSim(p, this.car.index), topSpeed: topSpeed(p) * MPH, ...peaks(p) };
+  }
+
+  /**
+   * Combined torque and power over the rev range for a setup (exactly the 50-rpm samples of the peak search).
+   * @param setup 41 setup bytes.
+   */
+  performanceCurve(setup: ArrayLike<number>): PerfCurve {
+    const p = this.tuned(setup);
+    const f = Math.fround;
+    const tab = Array.from({ length: 9 }, (_, i) => f(g(p, 0x200 + 4 * i)));
+    const idle = f(g(p, 0x1f0)), red = f(g(p, 0x1f8));
+    const inv = f(8 / f(red - idle));
+    const kwf = f(1.0471204e-4);
+    const rpm: number[] = [], torque: number[] = [], power: number[] = [];
+    const add = (r: number): void => {
+      const t = interp32(tab, idle, inv, r);
+      rpm.push(r);
+      torque.push(t * 1000);
+      power.push(f(f(f(t * 1000) * r) * kwf));
+    };
+    for (let r = idle; r < red; r = f(r + 50)) add(r);
+    return { rpm, torque, power };
+  }
+
+  /**
+   * How much the load's equal-load correction moves every torque point for a setup, in N·m (0 when the ECU and turbo
+   * curves keep the stock total torque, as everything made with the game's own tuning screen does).
+   * @param setup 41 setup bytes.
+   */
+  loadShiftNm(setup: ArrayLike<number>): number {
+    this.tuned(setup);
+    return this.loadShift * 1000;
   }
 
   /** Unlocked non-curve controls. Display bounds are the editable bounds, not the full scale. */
