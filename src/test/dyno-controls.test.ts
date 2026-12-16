@@ -239,3 +239,4 @@ test('local game data: scalar controls do not invent effects in the straight-lin
       assert.deepEqual(model.evaluate(model.withScalarValue(neutral(), row.param, row.min)), baseline, row.label);
     }
   });
+
