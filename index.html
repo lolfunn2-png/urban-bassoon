@@ -30,6 +30,10 @@
         <input type="file" id="file" aria-label="Choose career save or nfsu2-web backup ZIP" accept="*/*" nfsu-file-change="loadFile">
         <span class="muted" ng-if="fileName">{{ fileName }} ({{ fileSize }} bytes)</span>
       </div>
+      <div class="editor-row" ng-if="loaded && !backup">
+        <label>GARAGE.DAT (optional) <input type="file" aria-label="Choose the GARAGE.DAT of this career save for slots 6-10" nfsu-file-change="loadGarage"></label>
+        <span class="muted">{{ garageName || 'Adds career slots 6-10 from the same save folder. Read locally, never uploaded.' }}</span>
+      </div>
       <div class="editor-row" ng-if="backup">
         <label>
           nfsu2-web profile
@@ -146,15 +150,53 @@
                     ng-click="swapSlots(slot.index)">Swap (experimental)</button>
           </div>
         </article>
+
+        <article class="bike-card car-transfer">
+          <div class="bike-card-heading"><strong>Export / import car</strong></div>
+          <p class="muted">Saves the whole car of a slot (model, paint, vinyls, parts, uniques and dyno) to a .n2car file, or puts such a file into a slot.</p>
+          <div class="bike-actions slot-operation">
+            <select ng-model="carTransfer.exportSlot" ng-options="s.index as ('Slot ' + (s.index + 1) + (s.car ? ' – ' + s.car.name : '')) disable when !s.used for s in slots">
+              <option value="">Export from…</option>
+            </select>
+            <button type="button" class="profile-action-btn" ng-disabled="carTransfer.exportSlot === ''" ng-click="exportCarFile()">Export car</button>
+          </div>
+          <div class="bike-actions slot-operation">
+            <select ng-model="carTransfer.importSlot" ng-options="s.index as ('Slot ' + (s.index + 1)) disable when s.locked for s in slots">
+              <option value="">Import into…</option>
+            </select>
+            <input type="file" accept=".n2car" aria-label="Choose a .n2car car file" ng-disabled="carTransfer.importSlot === ''" nfsu-file-change="importCarFile">
+          </div>
+        </article>
+
+        <article class="bike-card car-transfer">
+          <div class="bike-card-heading"><strong>Copy dyno between cars</strong></div>
+          <p class="muted">Only works between two slots that hold the same car model.</p>
+          <div class="bike-actions slot-operation">
+            <select ng-model="carTransfer.copyFrom" ng-options="s.index as ('Slot ' + (s.index + 1) + (s.car ? ' – ' + s.car.name : '')) disable when !s.used for s in slots">
+              <option value="">From…</option>
+            </select>
+            <select ng-model="carTransfer.copyTo" ng-options="s.index as ('Slot ' + (s.index + 1) + (s.car ? ' – ' + s.car.name : '')) disable when !s.used || s.index === carTransfer.copyFrom for s in slots">
+              <option value="">To…</option>
+            </select>
+          </div>
+          <div class="bike-actions slot-operation">
+            <select ng-model="carTransfer.copyWhat">
+              <option value="curves">ECU / Turbo only</option>
+              <option value="all">All car settings (gearing, suspension, tires, nitrous, aero)</option>
+            </select>
+            <select ng-model="carTransfer.copyEvent" ng-options="e.v as e.n for e in [{v:'all',n:'All 5 modes'},{v:0,n:'Circuit'},{v:1,n:'Drag'},{v:2,n:'Drift'},{v:3,n:'Street X'},{v:4,n:'URL'}]"></select>
+            <button type="button" class="profile-action-btn" ng-disabled="carTransfer.copyFrom === '' || carTransfer.copyTo === ''" ng-click="copyDyno()">Copy dyno</button>
+          </div>
+        </article>
       </div>
     </section>
 
     <section class="profile-section download-section" ng-if="loaded">
       <div>
         <h3>Ready to hit the streets?</h3>
-        <p class="muted">{{ backup ? 'Download the backup ZIP with recalculated save checksums and matching GARAGE.DAT fingerprints.' : 'Download a new file with recalculated checksums.' }} Keep your original backup.</p>
+        <p class="muted">{{ backup ? 'Download the backup ZIP with recalculated save checksums and matching GARAGE.DAT fingerprints.' : (garageName ? 'Download a ZIP with the career save and its GARAGE.DAT, checksums and fingerprint recalculated.' : 'Download a new file with recalculated checksums.') }} Keep your original backup.</p>
       </div>
-      <button type="button" class="profile-action-btn" ng-click="download()">{{ backup ? 'Download edited ZIP' : 'Download edited save' }}</button>
+      <button type="button" class="profile-action-btn" ng-click="download()">{{ backup || garageName ? 'Download edited ZIP' : 'Download edited save' }}</button>
     </section>
   </main>
 
@@ -415,6 +457,50 @@
             <p class="muted" ng-if="tuning.dyno.chart && !tuning.dyno.cheat">Click or drag a column, or focus the graph and use the arrow keys (Shift for bigger steps). Like the game's tuning screen, raising a point also lifts its direct neighbours and lowers the points further away, so the curve's total torque stays the same.</p>
             <p class="muted" ng-if="tuning.dyno.chart && tuning.dyno.cheat">Cheat limits: each point is saved on its own, which the game's screen never does. On load, the game restores total engine torque with an equal offset at every RPM; this appears in ECU, not the turbo component. Lowering some points can push others past their maximum.</p>
             <p class="muted" ng-if="tuning.dyno.chart">"In game" marks read the final loaded ECU or turbo component, including unique parts. ECU's equal load correction moves its marks in parallel, not proportionally; turbo receives no such correction. The result table uses combined engine torque.</p>
+          </section>
+          <section class="dyno-curves" ng-if="tuning.dyno.graph">
+            <div class="dyno-curves-head">
+              <strong>Dynamic graph</strong>
+              <span class="dyno-units" role="group" aria-label="Power unit">
+                <button type="button" class="profile-action-btn" ng-class="{ active: tuning.dyno.powerUnit === 'hp' }" ng-click="setPowerUnit('hp')">HP</button>
+                <button type="button" class="profile-action-btn" ng-class="{ active: tuning.dyno.powerUnit === 'cv' }" ng-click="setPowerUnit('cv')">CV</button>
+                <button type="button" class="profile-action-btn" ng-class="{ active: tuning.dyno.powerUnit === 'kw' }" ng-click="setPowerUnit('kw')">kW</button>
+              </span>
+            </div>
+            <svg class="dyno-curves-svg" role="img" aria-label="Power and torque against rpm"
+                 ng-attr-view_box="0 0 {{ tuning.dyno.graph.width }} {{ tuning.dyno.graph.height }}">
+              <g class="dyno-grid">
+                <line ng-repeat="tick in tuning.dyno.graph.powerTicks track by $index"
+                      ng-attr-x1="{{ tuning.dyno.graph.left }}" ng-attr-x2="{{ tuning.dyno.graph.width - tuning.dyno.graph.right }}"
+                      ng-attr-y1="{{ tick.y }}" ng-attr-y2="{{ tick.y }}"></line>
+                <line ng-repeat="tick in tuning.dyno.graph.xTicks track by $index"
+                      ng-attr-x1="{{ tick.x }}" ng-attr-x2="{{ tick.x }}"
+                      ng-attr-y1="{{ tuning.dyno.graph.top }}" ng-attr-y2="{{ tuning.dyno.graph.height - tuning.dyno.graph.bottom }}"></line>
+              </g>
+              <text class="dyno-axis dyno-axis-power" ng-repeat="tick in tuning.dyno.graph.powerTicks track by $index"
+                    ng-attr-x="{{ tuning.dyno.graph.left - 5 }}" ng-attr-y="{{ tick.y + 4 }}" text-anchor="end">{{ tick.label }}</text>
+              <text class="dyno-axis dyno-axis-torque" ng-repeat="tick in tuning.dyno.graph.torqueTicks track by $index"
+                    ng-attr-x="{{ tuning.dyno.graph.width - tuning.dyno.graph.right + 5 }}" ng-attr-y="{{ tick.y + 4 }}">{{ tick.label }}</text>
+              <text class="dyno-axis" ng-repeat="tick in tuning.dyno.graph.xTicks track by $index"
+                    ng-attr-x="{{ tick.x }}" ng-attr-y="{{ tuning.dyno.graph.height - tuning.dyno.graph.bottom + 14 }}" text-anchor="middle">{{ tick.label }}</text>
+              <text class="dyno-axis dyno-axis-power" ng-attr-x="{{ tuning.dyno.graph.left }}" y="10">Power ({{ tuning.dyno.graph.unit }})</text>
+              <text class="dyno-axis dyno-axis-torque" ng-attr-x="{{ tuning.dyno.graph.width - tuning.dyno.graph.right }}" y="10" text-anchor="end">Torque (N·m)</text>
+              <text class="dyno-axis" ng-attr-x="{{ (tuning.dyno.graph.left + tuning.dyno.graph.width - tuning.dyno.graph.right) / 2 }}"
+                    ng-attr-y="{{ tuning.dyno.graph.height - 2 }}" text-anchor="middle">RPM (x1000)</text>
+              <path class="dyno-line-power" ng-class="{ faded: tuning.dyno.graph.draftPower }" ng-attr-d="{{ tuning.dyno.graph.savedPower }}"></path>
+              <path class="dyno-line-torque" ng-class="{ faded: tuning.dyno.graph.draftTorque }" ng-attr-d="{{ tuning.dyno.graph.savedTorque }}"></path>
+              <path class="dyno-line-power draft" ng-if="tuning.dyno.graph.draftPower" ng-attr-d="{{ tuning.dyno.graph.draftPower }}"></path>
+              <path class="dyno-line-torque draft" ng-if="tuning.dyno.graph.draftTorque" ng-attr-d="{{ tuning.dyno.graph.draftTorque }}"></path>
+              <circle class="dyno-dot-power" r="4" ng-attr-cx="{{ tuning.dyno.graph.powerDot.x }}" ng-attr-cy="{{ tuning.dyno.graph.powerDot.y }}"></circle>
+              <circle class="dyno-dot-torque" r="4" ng-attr-cx="{{ tuning.dyno.graph.torqueDot.x }}" ng-attr-cy="{{ tuning.dyno.graph.torqueDot.y }}"></circle>
+            </svg>
+            <p class="dyno-legend muted"><span class="dyno-key-torque">●</span> Max torque <span class="dyno-key-power">●</span> Max power<span ng-if="tuning.dyno.hasProposal"> · dashed lines are the edited draft</span></p>
+            <p class="muted" ng-if="tuning.dyno.loadShift > -1 && tuning.dyno.loadShift < 1">Exact: these curves keep the stock total torque, so the numbers match the game's dyno screen (checked in nfsu2.xyz).</p>
+            <p class="dyno-warning" ng-if="tuning.dyno.loadShift <= -1 || tuning.dyno.loadShift >= 1">
+              These ECU/turbo curves change the total torque (the load moves every point by {{ tuning.dyno.loadShift }} N·m), which the game's own tuning screen never produces.
+              The numbers follow the original game's formula; nfsu2.xyz applies that correction differently, so its dyno screen can show lower power, top speed and 0-100.
+              To match it, tune without Cheat limits or Glitch mode, or keep the total torque equal.
+            </p>
           </section>
           <div class="dyno-stats">
           <table class="dyno-table">
