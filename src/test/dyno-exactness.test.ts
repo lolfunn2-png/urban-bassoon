@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { DynoModel, findCar, parseGameData } from '../model/dyno.js';
+import { DynoModel, ECU_OFF, TURBO_OFF, findCar, parseGameData } from '../model/dyno.js';
 
 // Reference values come from the unmodified game executable (SPEED2.EXE, sha256 f9dd86c0...68a7) run in a CPU
 // emulator that calls only its tuning-load and dyno functions (FUN_005b06a0 and the functions it uses). The fixture
@@ -67,4 +67,30 @@ test('interactive gear writer encodes bytes with the float32 writer of the load'
         `${row.label} byte ${b}`);
     }
   }
+});
+
+test('performance curve samples the rev range and its peaks equal the dyno peaks', { skip: SKIP }, () => {
+  const game = parseGameData(new Uint8Array(readFileSync(GAME_BUN)));
+  fixture.cases.forEach((c, i) => {
+    const model = new DynoModel(game, findCar(game, c.hash >>> 0)!, c.installed.map((b) => b !== 0), c.uniques);
+    const curve = model.performanceCurve(c.setup), r = model.evaluate(c.setup);
+    assert.ok(curve.rpm.length > 50, `case ${i}: too few samples`);
+    assert.equal(curve.rpm.length, curve.torque.length);
+    assert.equal(curve.rpm.length, curve.power.length);
+    assert.ok(Math.abs(Math.max(...curve.power) - r.peakPower) < 1e-6, `case ${i}: peak power`);
+    assert.ok(Math.abs(Math.max(...curve.torque) - r.peakTorque) < 1e-6, `case ${i}: peak torque`);
+    assert.equal(curve.rpm[curve.power.indexOf(Math.max(...curve.power))], r.peakPowerRpm, `case ${i}: peak power rpm`);
+  });
+});
+
+test('load shift is zero for neutral curves and non-zero when curve bytes break the total torque', { skip: SKIP }, () => {
+  const game = parseGameData(new Uint8Array(readFileSync(GAME_BUN)));
+  const c = fixture.cases[0];
+  const model = new DynoModel(game, findCar(game, c.hash >>> 0)!, c.installed.map((b) => b !== 0), c.uniques);
+  const neutral = Uint8Array.from(c.setup);
+  for (let i = 0; i < 9; i++) { neutral[ECU_OFF + i] = 100; neutral[TURBO_OFF + i] = 100; }
+  assert.ok(Math.abs(model.loadShiftNm(neutral)) < 1e-6);
+  const broken = Uint8Array.from(neutral);
+  for (let i = 0; i < 9; i++) broken[ECU_OFF + i] = 0;
+  assert.ok(Math.abs(model.loadShiftNm(broken)) > 1);
 });
