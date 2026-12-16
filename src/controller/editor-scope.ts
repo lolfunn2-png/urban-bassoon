@@ -171,10 +171,37 @@ export interface DynoView {
   glitch: boolean;
   point: number;
   chart: CurveChart | null;
+  /** Power unit of the dynamic graph. */
+  powerUnit: 'kw' | 'hp' | 'cv';
+  /** Power and torque against rpm for the saved setup, plus the edited draft when there is one. */
+  graph: PowerGraph | null;
+  /** Equal-load correction per torque point (N·m) of the shown setup; the dyno numbers can differ in game when it is not about 0. */
+  loadShift: number;
   /** Selected drivetrain row. */
   gear: number;
   drive: GearChart | null;
   scalars: ScalarRow[];
+}
+
+/** Dynamic graph geometry: power (left axis) and torque (right axis) against rpm. */
+export interface PowerGraph {
+  width: number;
+  height: number;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  unit: string;
+  xTicks: { x: number; label: string }[];
+  powerTicks: { y: number; label: string }[];
+  torqueTicks: { y: number; label: string }[];
+  savedPower: string;
+  savedTorque: string;
+  /** Empty strings when the setup has no edited draft. */
+  draftPower: string;
+  draftTorque: string;
+  powerDot: { x: number; y: number };
+  torqueDot: { x: number; y: number };
 }
 
 /** Top-level tuning tab. */
@@ -215,6 +242,8 @@ export interface EditorScope extends angular.IScope {
   loaded: boolean;
   fileName: string;
   fileSize: number;
+  /** Name of the GARAGE.DAT added next to a plain career save, or empty. */
+  garageName: string;
   checks: ChecksumStatus | null;
   backup: BackupView | null;
   status: Status;
@@ -224,6 +253,15 @@ export interface EditorScope extends angular.IScope {
   uniqueTotal: number;
   unlockTotal: number;
   career: { gameName: string; error: string; stage: number | null; report: CareerReport | null };
+  /** Car export/import and dyno copy controls. */
+  carTransfer: {
+    exportSlot: number | string;
+    importSlot: number | string;
+    copyFrom: number | string;
+    copyTo: number | string;
+    copyWhat: 'curves' | 'all';
+    copyEvent: number | 'all';
+  };
   swapTarget: Record<number, number | string | undefined>;
   replaceTarget: Record<number, number | string | undefined>;
   donors: Donor[];
@@ -256,7 +294,11 @@ export interface EditorScope extends angular.IScope {
   maxOut(slot: number): void;
   swapSlots(slot: number): void;
   replaceCar(slot: number): void;
+  exportCarFile(): void;
+  importCarFile(file: File | null): void;
+  copyDyno(): void;
   loadGameData(file: File | null): void;
+  loadGarage(file: File | null): void;
   discoverShops(): void;
   hasDiscoverableShops(): boolean;
   setCareerStage(): void;
