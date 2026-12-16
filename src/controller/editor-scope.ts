@@ -312,6 +312,7 @@ export interface EditorScope extends angular.IScope {
   optimizeDyno(): void;
   applyDyno(): void;
   discardDyno(): void;
+  setPowerUnit(unit: 'kw' | 'hp' | 'cv'): void;
   selectCurve(kind: DynoTab): void;
   selectGear(index: number): void;
   /** Positive is faster for a gear and towards Acceleration for final drive. */
