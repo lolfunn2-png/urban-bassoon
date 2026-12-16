@@ -30,7 +30,7 @@ import {
 } from '../model/layout.js';
 import {
   GARAGE_HEADER_SIZE, GARAGE_SIZE, buildGarage, checkGarage, findBackupProfiles, garageFingerprint, mergeGarage,
-  storedGarageFingerprint,
+  packGarageZip, storedGarageFingerprint,
 } from '../model/nfsu2-web.js';
 import { crc32, readZip, writeZip, type ZipEntry } from '../model/zip.js';
 import { parseCarDatabase, buildCarIndex, identifyCar, type Donor } from '../model/cars.js';
@@ -1670,6 +1670,17 @@ test('nfsu2-web backup profiles report loaded, stale and missing garages', () =>
     zipEntry('NFS Underground 2/C/C', c), zipEntry('settings.ini', new Uint8Array([1])),
   ]);
   assert.deepEqual(profiles.map((p) => [p.name, p.garageState]), [['A', 'loaded'], ['B', 'stale'], ['C', 'missing']]);
+});
+
+test('a career save and its GARAGE.DAT pack into a ZIP the editor reads back as a loaded profile', async () => {
+  const career = syntheticCareer(4);
+  const garage = syntheticGarage(career);
+  const zip = await readZip(packGarageZip('fvkass', career, garage));
+  assert.deepEqual(zip.entries.map((e) => e.name), ['fvkass/fvkass', 'fvkass/GARAGE.DAT']);
+  const profiles = findBackupProfiles(zip.entries);
+  assert.deepEqual(profiles.map((p) => [p.name, p.garageState]), [['fvkass', 'loaded']]);
+  assert.ok(sameSetup(zip.entries[0].data, career));
+  assert.ok(sameSetup(zip.entries[1].data, garage));
 });
 
 test('controller edits nfsu2-web ZIP profiles and preserves unrelated entries', async (t) => {
