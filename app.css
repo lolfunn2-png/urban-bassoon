@@ -436,3 +436,22 @@ body {
   .visual-color-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
   .visual-color { min-height: 44px; font-size: 13px; }
 }
+
+.dyno-curves { margin: 12px 0; }
+.dyno-curves-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.dyno-units { display: inline-flex; gap: 4px; }
+.dyno-units .active { background: var(--color-primary); color: #0d0d0d; }
+.dyno-curves-svg { display: block; width: 100%; max-width: 720px; height: auto; background: rgba(255, 255, 255, .02); border: 1px solid var(--color-border); border-radius: 8px; }
+.dyno-line-power, .dyno-line-torque { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.dyno-line-power { stroke: #3fb7c9; }
+.dyno-line-torque { stroke: #e6b422; }
+.dyno-line-power.faded, .dyno-line-torque.faded { opacity: .35; }
+.dyno-line-power.draft, .dyno-line-torque.draft { stroke-dasharray: 5 3; }
+.dyno-dot-power { fill: #3fb7c9; stroke: #0d0d0d; stroke-width: 1.5; }
+.dyno-dot-torque { fill: #e6b422; stroke: #0d0d0d; stroke-width: 1.5; }
+.dyno-axis-power { fill: #3fb7c9; }
+.dyno-axis-torque { fill: #e6b422; }
+.dyno-key-power { color: #3fb7c9; }
+.dyno-key-torque { color: #e6b422; }
+
+.dyno-warning { margin: 6px 0; padding: 8px 10px; border-left: 3px solid #e6b422; background: rgba(230, 180, 34, .08); border-radius: 4px; font-size: .9em; }
