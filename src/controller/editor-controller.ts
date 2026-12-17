@@ -872,6 +872,25 @@ export function EditorController($scope: EditorScope): void {
     reader.readAsArrayBuffer(file);
   };
 
+  // Automatically load GLOBALB.BUN from the root directory.
+fetch('./GLOBALB.BUN')
+  .then((response) => {
+    if (!response.ok) {
+      throw new Error('GLOBALB.BUN not found.');
+    }
+    return response.blob();
+  })
+  .then((blob) => {
+    const file = new File([blob], 'GLOBALB.BUN', {
+      type: 'application/octet-stream',
+    });
+
+    $scope.loadGameData(file);
+  })
+  .catch((error) => {
+    console.warn('Automatic GLOBALB.BUN loading failed:', error);
+  });
+
   $scope.editVisual = function (row: VisualRow): void {
     if (!data || !visuals) return;
     try {
